@@ -1,0 +1,246 @@
+import cv2
+import mediapipe as mp
+import math
+import numpy as np
+import pyautogui
+import webbrowser
+import keyboard
+
+from ctypes import cast, POINTER
+from comtypes import CLSCTX_ALL
+from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+
+# AUDIO SETUP
+
+devices = AudioUtilities.GetSpeakers()
+
+interface = devices.Activate(
+    IAudioEndpointVolume._iid_,
+    CLSCTX_ALL,
+    None
+)
+
+volume = cast(interface, POINTER(IAudioEndpointVolume))
+
+volRange = volume.GetVolumeRange()
+
+minVol = volRange[0]
+maxVol = volRange[1]
+
+# WEBCAM
+
+cap = cv2.VideoCapture(0)
+
+screen_w, screen_h = pyautogui.size()
+
+# MEDIAPIPE
+
+mpHands = mp.solutions.hands
+
+hands = mpHands.Hands(
+    static_image_mode=False,
+    max_num_hands=1,
+    min_detection_confidence=0.7,
+    min_tracking_confidence=0.7
+)
+
+mpDraw = mp.solutions.drawing_utils
+
+click_cooldown = 0
+youtube_opened = False
+play_pause_cooldown = 0
+
+print("Virtual Assistant Started")
+
+while True:
+
+    success, img = cap.read()
+
+    if not success:
+        break
+
+    img = cv2.flip(img, 1)
+
+    imgRGB = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+    results = hands.process(imgRGB)
+
+    if results.multi_hand_landmarks:
+
+        for handLms in results.multi_hand_landmarks:
+
+            h, w, c = img.shape
+
+            # Thumb tip
+            x1 = int(handLms.landmark[4].x * w)
+            y1 = int(handLms.landmark[4].y * h)
+
+            # Index tip
+            x2 = int(handLms.landmark[8].x * w)
+            y2 = int(handLms.landmark[8].y * h)
+
+            # Middle tip
+            x3 = int(handLms.landmark[12].x * w)
+            y3 = int(handLms.landmark[12].y * h)
+
+            # Ring tip
+            x4 = int(handLms.landmark[16].x * w)
+            y4 = int(handLms.landmark[16].y * h)
+
+# Pinky tip
+            x5 = int(handLms.landmark[20].x * w)
+            y5 = int(handLms.landmark[20].y * h)
+
+            # ---------------- FINGER COUNT ----------------
+
+            fingers_open = 0
+
+            if handLms.landmark[8].y < handLms.landmark[6].y:
+                 fingers_open += 1
+
+            if handLms.landmark[12].y < handLms.landmark[10].y:
+                fingers_open += 1
+
+            if handLms.landmark[16].y < handLms.landmark[14].y:
+                fingers_open += 1
+
+            if handLms.landmark[20].y < handLms.landmark[18].y:
+                fingers_open += 1
+
+
+            # ---------------- OPEN YOUTUBE ----------------
+
+            if fingers_open == 4 and not youtube_opened:
+
+                webbrowser.open("https://www.youtube.com")
+
+                youtube_opened = True
+
+                cv2.putText(
+                img,
+                "YOUTUBE OPENED",
+                (50, 50),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (0, 255, 0),
+                3
+    )
+                
+                # ---------------- PLAY / PAUSE ----------------
+
+            if play_pause_cooldown > 0:
+                 play_pause_cooldown -= 1
+
+            if fingers_open == 0 and play_pause_cooldown == 0:
+
+                keyboard.press_and_release("play/pause media")
+
+                play_pause_cooldown = 30
+
+                cv2.putText(
+                img,
+                 "PLAY/PAUSE",
+                (50, 90),
+                 cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (0, 255, 0),
+                3
+    )
+            # ---------------- MOUSE MOVE ----------------
+
+            screen_x = screen_w / w * x2
+            screen_y = screen_h / h * y2
+
+            pyautogui.moveTo(screen_x, screen_y)
+
+            # ---------------- CLICK ----------------
+
+            click_distance = math.hypot(x3 - x2, y3 - y2)
+
+            if click_cooldown > 0:
+                click_cooldown -= 1
+
+            if click_distance < 25 and click_cooldown == 0:
+
+                pyautogui.click()
+
+                click_cooldown = 20
+
+                cv2.putText(
+                    img,
+                    "CLICK",
+                    (50, 100),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    1,
+                    (0, 255, 0),
+                    3
+                )
+
+            # ---------------- VOLUME ----------------
+
+            cv2.circle(img, (x1, y1), 12, (255, 0, 255), cv2.FILLED)
+            cv2.circle(img, (x2, y2), 12, (255, 0, 255), cv2.FILLED)
+
+            cv2.line(img, (x1, y1), (x2, y2), (255, 0, 255), 3)
+
+            length = math.hypot(x2 - x1, y2 - y1)
+
+            vol = np.interp(
+                length,
+                [20, 200],
+                [minVol, maxVol]
+            )
+
+            volume.SetMasterVolumeLevel(vol, None)
+
+            volPer = np.interp(
+                length,
+                [20, 200],
+                [0, 100]
+            )
+
+            volBar = np.interp(
+                length,
+                [20, 200],
+                [400, 150]
+            )
+
+            cv2.rectangle(
+                img,
+                (50, 150),
+                (85, 400),
+                (0, 255, 0),
+                3
+            )
+
+            cv2.rectangle(
+                img,
+                (50, int(volBar)),
+                (85, 400),
+                (0, 255, 0),
+                cv2.FILLED
+            )
+
+            cv2.putText(
+                img,
+                f'{int(volPer)}%',
+                (40, 450),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (0, 255, 0),
+                3
+            )
+
+            mpDraw.draw_landmarks(
+                img,
+                handLms,
+                mpHands.HAND_CONNECTIONS
+            )
+
+    cv2.imshow("Virtual Assistant", img)
+
+    if cv2.waitKey(1) & 0xFF == ord('q'):
+        break
+
+cap.release()
+cv2.destroyAllWindows()
